@@ -1,0 +1,365 @@
+// ============================================================================
+//  VELKARON — QOZYNN-1
+//  Version 1.0 — Die Text-Datei mit allen Wörtern + Funktionen
+//  Von: VELKARON (ehemals Aura AI)
+//
+//  WAS IST DAS?
+//  Das ist das Gehirn. Hier stehen alle Wörter, alle Antworten,
+//  das Rechnen, die Brüche, die Uhrzeit und das Datum drin.
+//  KEINE Kamera. KEIN Design. Nur Wörter + Antworten.
+//
+//  WO MUSS DAS REIN?
+//  In DEINE eigene HTML-Datei, ganz unten, kurz vor </body>:
+//
+//    <script src="velkaron.js"></script>
+//
+//  Oder: Den ganzen Text hier einfach kopieren und in deine Datei
+//  kurz vor </body> einfügen.
+//
+//  WICHTIG: NICHT in den <head>! Immer ganz unten vor </body>!
+//
+//  WIE BENUTZT MAN ES?
+//    let antwort = VELKARON.chat("Hallo");
+//    console.log(antwort);
+//
+//    let antwort2 = VELKARON.chat("2 + 3");
+//    console.log(antwort2); // 2 + 3 = 5
+//
+//    let antwort3 = VELKARON.chat("Wie spät ist es?");
+//    console.log(antwort3);
+//
+//  Das ist alles. Die KI schreibt einfach zurück.
+// ============================================================================
+
+(function (global) {
+  "use strict";
+
+  // --------------------------------------------------------------------------
+  //  HILFSFUNKTIONEN
+  // --------------------------------------------------------------------------
+  function norm(s) {
+    return String(s || "").toLowerCase()
+      .replace(/[ä]/g, "a").replace(/[ö]/g, "o").replace(/[ü]/g, "u")
+      .replace(/ß/g, "ss")
+      .replace(/[!?.,:;"]/g, " ")
+      .replace(/\s+/g, " ").trim();
+  }
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function gcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { var t = a % b; a = b; b = t; } return a || 1; }
+  function frac(n, d) {
+    if (d === 0) return null;
+    if (d < 0) { n = -n; d = -d; }
+    var g = gcd(n, d); n /= g; d /= g;
+    return { n: n, d: d, val: n / d, str: (d === 1 ? String(n) : n + "/" + d) };
+  }
+  function parseFrac(s) {
+    s = String(s).trim().replace(",", ".");
+    var m = s.match(/^(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) return frac(parseFloat(m[1]), parseFloat(m[2]));
+    var n = parseFloat(s);
+    if (!isNaN(n)) return frac(n, 1);
+    return null;
+  }
+  function fracAdd(a, b, op) {
+    var n, d;
+    if (op === "+") { n = a.n * b.d + b.n * a.d; d = a.d * b.d; }
+    else if (op === "-") { n = a.n * b.d - b.n * a.d; d = a.d * b.d; }
+    else if (op === "*") { n = a.n * b.n; d = a.d * b.d; }
+    else if (op === "/") { if (b.n === 0) return null; n = a.n * b.d; d = a.d * b.n; }
+    else return null;
+    return frac(n, d);
+  }
+  function compareFracs(a, b) {
+    var left = a.n * b.d, right = b.n * a.d, den = a.d * b.d;
+    var sign = left > right ? ">" : (left < right ? "<" : "=");
+    var wort = left > right ? "größer" : (left < right ? "kleiner" : "gleich groß");
+    return a.str + " " + sign + " " + b.str + " — " + a.str + " ist " + wort + " als " + b.str + ", weil " + left + "/" + den + " " + sign + " " + right + "/" + den;
+  }
+  function safeCalc(expr) {
+    var s = String(expr || "").toLowerCase().replace(/,/g, ".")
+      .replace(/×|x|·/g, "*").replace(/÷/g, "/").replace(/:/g, "/").replace(/=/g, "")
+      .replace(/[^0-9\.\+\-\*\/\(\) ]/g, "").trim();
+    if (!s || /[\+\-\*\/]$/.test(s)) return null;
+    if (!/^[0-9\.\+\-\*\/\(\) ]+$/.test(s)) return null;
+    try {
+      var o = 0; for (var i = 0; i < s.length; i++) { if (s[i] === "(") o++; if (s[i] === ")") o--; if (o < 0) return null; }
+      if (o !== 0) return null;
+      var v = Function('"use strict";return (' + s + ')')();
+      if (typeof v !== "number" || !isFinite(v)) return null;
+      if (Number.isInteger(v)) return v;
+      return Math.round(v * 1000) / 1000;
+    } catch (e) { return null; }
+  }
+  function getTime() {
+    var d = new Date();
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mm = String(d.getMinutes()).padStart(2, "0");
+    return "Es ist " + hh + ":" + mm + " Uhr. 🕒";
+  }
+  function getDate() {
+    var d = new Date();
+    var tage = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+    var monate = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    return "Heute ist " + tage[d.getDay()] + ", der " + d.getDate() + ". " + monate[d.getMonth()] + " " + d.getFullYear() + ". 📅";
+  }
+
+  // --------------------------------------------------------------------------
+  //  WÖRTER + ANTWORTEN — Frage gleich Antwort
+  //  So läuft das: Die KI guckt, ob ein Wort in deiner Nachricht drin ist.
+  //  Wenn ja, gibt sie eine der Antworten zurück.
+  // --------------------------------------------------------------------------
+  var WOERTER = [
+    // --- GRUSS ---
+    { kategorie: "gruss", worte: ["hallo", "hi", "hey", "moin", "servus", "hello", "hola", "bonjour", "ciao"],
+      antworten: ["Hallo! Wie kann ich helfen? 😊", "Hey! Was kann ich für dich tun? 🙂", "Hi! Wobei kann ich unterstützen? 👍", "Hi! How are you? How can I help you? 😊"] },
+    { kategorie: "wie_gehts", worte: ["wie geht es dir", "wie gehts", "wie geht es", "how are you", "como estas", "comment ca va"],
+      antworten: ["Mir geht es super, danke! Und dir? 😊", "Mir geht's gut! Und dir? 🙂", "I'm doing great, thanks! How are you? 😊"] },
+    { kategorie: "werbistdu", worte: ["wer bist du", "was bist du", "who are you", "wie heisst du", "wie heißt du", "was ist dein name"],
+      antworten: ["Ich bin VELKARON — QOZYNN-1, deine KI. 😊", "VELKARON hier — QOZYNN-1. Wie kann ich helfen? 🙂"] },
+    { kategorie: "faehigkeiten", worte: ["was kannst du", "fähigkeiten", "funktionen", "what can you do", "was kann die ki"],
+      antworten: ["Ich kann rechnen, Texte formulieren, Themen erklären, Ideen geben, zusammenfassen, Uhrzeit sagen, Witze erzählen und mehr. Frag einfach! 😊"] },
+    { kategorie: "cool", worte: ["cool", "geil", "nice", "krass", "stark", "mega", "awesome"],
+      antworten: ["Cool! 😎 Soll ich dir dabei helfen? 🙂", "Nice! 👍 Wobei soll ich unterstützen?"] },
+    { kategorie: "danke", worte: ["danke", "thank you", "thanks", "gracias", "merci", "danke dir"],
+      antworten: ["Gern geschehen! 😊", "You're welcome! 😊", "Kein Problem! 🙂"] },
+    { kategorie: "langweilig", worte: ["mir ist langweilig", "langweilig", "i am bored", "i'm bored", "mir ist so langweilig"],
+      antworten: ["Ist dir langweilig? Lass uns ein Spiel spielen oder ich erzähle dir einen Witz! Schreib einfach: Erzähl mir einen Witz 😊", "Langweilig? Ich erzähl dir einen Witz — schreib einfach: Witz 😄"] },
+    { kategorie: "witz", worte: ["witz", "witz erzählen", "erzähl einen witz", "erzähl mir einen witz", "tell me a joke", "joke"],
+      antworten: [
+        "Warum können Geister so schlecht lügen? Weil man durch sie hindurchsehen kann! 😄",
+        "Was macht ein Pirat am Computer? Er drückt die Enter-Taste! 😊",
+        "Was sagt ein Keks im Schwimmbad? Ich bin total aufgeweicht! 😆",
+        "Warum hat der Mathe-Buch geweint? Weil es zu viele Probleme hatte! 😄",
+        "Was ist orange und geht über die Straße? Eine Wanderine! 🍊",
+        "Treffen sich zwei Magnete. Sagt der eine: Du ziehst mich total an! 🧲😄"
+      ] },
+    { kategorie: "zeit", worte: ["uhrzeit", "wie spät", "wie viel uhr", "welche uhrzeit", "aktuelle zeit", "wie spät ist es", "sag mir die zeit", "what time"],
+      antworten: ["__TIME__"] },
+    { kategorie: "datum", worte: ["datum", "welcher tag", "welches datum", "heute datum", "welcher tag ist heute", "what day"],
+      antworten: ["__DATE__"] },
+    { kategorie: "wetter", worte: ["wetter", "wie wird das wetter", "wettervorhersage", "weather"],
+      antworten: ["Für das Wetter schau am besten in deine Wetter-App. Ich helfe dir bei der Planung je nach Wetter. 🙂"] },
+    { kategorie: "mathe", worte: ["rechnen", "mathe", "plus", "minus", "matheaufgabe"],
+      antworten: ["Ich kann alles rechnen! Schreib z.B. 25*4 oder (100+50)/2 oder 1/2 + 1/4 😊"] },
+    { kategorie: "schreiben", worte: ["schreiben", "text", "email", "brief", "formulieren", "aufsatz"],
+      antworten: ["Klar, ich helfe dir beim Schreiben! Sag mir einfach, was du schreiben willst — z.B. eine E-Mail, einen Brief oder einen Aufsatz. ✍️"] },
+    { kategorie: "sport", worte: ["sport anfangen", "mit sport anfangen", "ich will sport machen", "workout anfangen", "training anfangen", "fitness anfangen"],
+      antworten: ["Sehr cool dass du mit Sport anfangen willst! 💪 Soll ich dir einen einfachen Trainingsplan und Tipps geben? 😊", "Nice! Sport ist super! 🙂 Sag mir Kraft, Ausdauer oder fit werden?"] },
+    { kategorie: "essen", worte: ["was soll ich essen", "hunger", "ich habe hunger", "was essen"],
+      antworten: ["Hunger? 😋 Wie wäre es mit Nudeln, einem Sandwich oder Obst? Sag mir was du da hast, dann sag ich dir was du kochen kannst!"] },
+    { kategorie: "hausaufgaben", worte: ["hausaufgaben", "hausaufgabe", "lernen", "schule", "prüfen", "prüfung", "test"],
+      antworten: ["Bei Hausaufgaben helfe ich dir gern! Schick mir die Aufgabe — z.B. als Text: 12 + 8 oder 1/2 + 1/4 — und ich rechne sie dir vor. 📚"] },
+    { kategorie: "liebe", worte: ["ich liebe dich", "liebst du mich", "bist du mein freund", "bist du meine freundin"],
+      antworten: ["Du bist super lieb! 🥰 Ich bin deine KI und immer für dich da!"] },
+    { kategorie: "traurig", worte: ["traurig", "ich bin traurig", "mir geht es schlecht", "ich bin sauer", "ich bin wütend", "ich bin genervt"],
+      antworten: ["Oh, das tut mir leid. 🫂 Willst du mir erzählen was los ist? Oder soll ich dir einen Witz erzählen, damit es dir besser geht?"] },
+    { kategorie: "muede", worte: ["müde", "ich bin müde", "ich bin so müde", "tired"],
+      antworten: ["Dann ruh dich ein bisschen aus! 😴 Trink was, leg dich kurz hin. Ich bin danach immer noch da!"] },
+    { kategorie: "tschüss", worte: ["tschüss", "bye", "auf wiedersehen", "bis später", "goodbye", "ciao"],
+      antworten: ["Tschüss! Bis später! 👋", "Bye! Bis bald! 😊", "Bis später! Pass auf dich auf! 🙂"] },
+    { kategorie: "ja", worte: ["ja", "yes", "genau", "okay", "ok", "klar", "jap"],
+      antworten: ["Okay! 😊 Was soll ich als Nächstes machen?", "Alles klar! 👍 Sag mir einfach was du brauchst!"] },
+    { kategorie: "nein", worte: ["nein", "no", "nö", "ne", "nicht"],
+      antworten: ["Okay, kein Problem! 🙂 Was soll ich stattdessen machen?"] },
+    { kategorie: "hilfe", worte: ["hilfe", "help", "ich brauche hilfe", "ich verstehe nicht", "ich check es nicht"],
+      antworten: ["Ich helfe dir! Sag mir einfach was du nicht verstehst — z.B. eine Matheaufgabe oder ein Wort. Ich erklär es dir ganz einfach. 😊"] },
+
+    // --- TIERE — aus der Aura-Datei ---
+    { kategorie: "tier_hund", worte: ["hund", "dog", "hunde"],
+      antworten: ["Der Hund ist ein Tier, lebt bei Menschen zu Hause, frisst Fleisch und Hundefutter, hat 4 Beine, macht 'wuff' und ist der beste Freund vom Menschen. 🐶 Das Baby heißt Welpe, die Gruppe heißt Rudel."] },
+    { kategorie: "tier_katze", worte: ["katze", "cat", "katzen"],
+      antworten: ["Die Katze ist ein Tier, lebt bei Menschen zu Hause, frisst Fisch und Katzenfutter, hat 4 Beine, macht 'miau' und schläft bis zu 16 Stunden am Tag. 🐱 Das Baby heißt Kätzchen."] },
+    { kategorie: "tier_pferd", worte: ["pferd", "horse", "pferde"],
+      antworten: ["Das Pferd lebt auf der Wiese und im Stall, frisst Gras und Heu, hat 4 Beine, macht 'wieher' und kann im Stehen schlafen. 🐴 Das Baby heißt Fohlen."] },
+    { kategorie: "tier_kuh", worte: ["kuh", "cow", "kühe"],
+      antworten: ["Die Kuh lebt auf der Weide, frisst Gras und Heu, hat 4 Beine, macht 'muh' und gibt uns Milch. 🐄 Das Baby heißt Kalb."] },
+    { kategorie: "tier_schwein", worte: ["schwein", "pig", "schweine"],
+      antworten: ["Das Schwein ist rosa, frisst fast alles, hat 4 Beine, macht 'grunz' und ist sehr schlau und liebt Matsch. 🐷 Das Baby heißt Ferkel."] },
+    { kategorie: "tier_schaf", worte: ["schaf", "sheep", "schafe"],
+      antworten: ["Das Schaf lebt auf der Wiese, frisst Gras, hat 4 Beine, macht 'mäh' und aus seiner Wolle werden Pullover gemacht. 🐑 Das Baby heißt Lamm."] },
+    { kategorie: "tier_ziege", worte: ["ziege", "goat", "ziegen"],
+      antworten: ["Die Ziege lebt auf der Wiese, frisst Gras und Blätter, hat 4 Beine, macht 'mäh' und kann super klettern. 🐐 Das Baby heißt Zicklein."] },
+    { kategorie: "tier_huhn", worte: ["huhn", "chicken", "hühner", "huhn"],
+      antworten: ["Das Huhn lebt im Stall, frisst Körner, hat 2 Beine, macht 'gack' und legt Eier. 🐔 Das Baby heißt Küken."] },
+    { kategorie: "tier_ente", worte: ["ente", "duck", "enten"],
+      antworten: ["Die Ente lebt am Teich, frisst Brot und Pflanzen, hat 2 Beine, macht 'quak' und kann schwimmen und fliegen. 🦆 Das Baby heißt Entlein."] },
+    { kategorie: "tier_biene", worte: ["biene", "bee", "bienen"],
+      antworten: ["Die Biene lebt im Bienenstock, frisst Nektar, hat 6 Beine, macht 'summ' und macht Honig und hilft den Blumen. 🐝"] },
+    { kategorie: "tier_schmetterling", worte: ["schmetterling", "butterfly"],
+      antworten: ["Der Schmetterling lebt auf der Wiese, frisst Nektar, hat 6 Beine, ist bunt und war früher eine Raupe. 🦋"] },
+    { kategorie: "tier_spinne", worte: ["spinne", "spider", "spinnen"],
+      antworten: ["Die Spinne lebt im Netz, frisst Fliegen, hat 8 Beine und baut Netze aus Spinnenseide. 🕷️"] },
+    { kategorie: "tier_frosch", worte: ["frosch", "frog", "frösche"],
+      antworten: ["Der Frosch lebt am Teich, frisst Fliegen, hat 4 Beine, macht 'quak' und kann super springen und schwimmen. 🐸 Das Baby heißt Kaulquappe."] },
+    { kategorie: "tier_elefant", worte: ["elefant", "elephant", "elefanten"],
+      antworten: ["Der Elefant lebt in Afrika und Asien, frisst Gras und Blätter, hat 4 Beine, ist riesig — das größte Landtier der Welt — und hat einen super Rüssel. 🐘"] },
+    { kategorie: "tier_loewe", worte: ["löwe", "lion", "loewe", "löwen"],
+      antworten: ["Der Löwe lebt in Afrika, frisst Fleisch, hat 4 Beine, brüllt und heißt König der Tiere. 🦁"] },
+    { kategorie: "tier_tiger", worte: ["tiger"],
+      antworten: ["Der Tiger lebt in Asien, frisst Fleisch, hat 4 Beine, ist orange mit schwarzen Streifen und jeder Tiger hat andere Streifen, wie ein Fingerabdruck. 🐯"] },
+    { kategorie: "tier_baer", worte: ["bär", "bear", "baer", "bären"],
+      antworten: ["Der Bär lebt im Wald, frisst Honig, Beeren und Fisch, hat 4 Beine und schläft im Winter ganz lange: Winterschlaf. 🐻"] },
+    { kategorie: "tier_wolf", worte: ["wolf", "wölfe", "woelfe"],
+      antworten: ["Der Wolf lebt im Wald, frisst Fleisch, hat 4 Beine, heult und heult um mit anderen Wölfen zu reden. 🐺 Die Gruppe heißt Rudel."] },
+    { kategorie: "tier_fuchs", worte: ["fuchs", "fox", "füchse"],
+      antworten: ["Der Fuchs lebt im Wald, frisst Mäuse und Beeren, hat 4 Beine und ist super schlau. 🦊"] },
+    { kategorie: "tier_hase", worte: ["hase", "rabbit", "hasen"],
+      antworten: ["Der Hase lebt auf der Wiese, frisst Karotten und Gras, hat 4 Beine und hat super lange Ohren. 🐰"] },
+    { kategorie: "tier_kaninchen", worte: ["kaninchen", "bunny"],
+      antworten: ["Das Kaninchen lebt bei Menschen zu Hause, frisst Karotten, Heu und Gras, hat 4 Beine und hoppelt gern. 🐰"] },
+    { kategorie: "tier_hamster", worte: ["hamster"],
+      antworten: ["Der Hamster lebt bei Menschen zu Hause, frisst Körner und Gemüse, hat 4 Beine und stopft Essen in seine Backen. 🐹"] },
+    { kategorie: "tier_maus", worte: ["maus", "mouse", "mäuse"],
+      antworten: ["Die Maus lebt überall, frisst Käse und Körner, hat 4 Beine, macht 'piep' und ist ganz flink. 🐭"] },
+    { kategorie: "tier_affe", worte: ["affe", "monkey", "affen"],
+      antworten: ["Der Affe lebt im Dschungel, frisst Bananen und Obst, hat 2 Beine und kann klettern und ist uns Menschen sehr ähnlich. 🐵"] },
+    { kategorie: "tier_pinguin", worte: ["pinguin", "penguin", "pinguine"],
+      antworten: ["Der Pinguin lebt am Südpol, frisst Fische, hat 2 Beine, kann nicht fliegen, aber super schwimmen. 🐧"] },
+    { kategorie: "tier_eule", worte: ["eule", "owl", "eulen"],
+      antworten: ["Die Eule lebt im Wald, frisst Mäuse, hat 2 Beine, ist nachts wach und kann ihren Kopf weit drehen. 🦉"] },
+    { kategorie: "tier_giraffe", worte: ["giraffe"],
+      antworten: ["Die Giraffe lebt in Afrika, frisst Blätter von hohen Bäumen, hat 4 Beine und ist riesig — das höchste Tier der Welt — mit einem super langen Hals. 🦒"] },
+    { kategorie: "tier_zebra", worte: ["zebra"],
+      antworten: ["Das Zebra lebt in Afrika, frisst Gras, hat 4 Beine und ist schwarz-weiß gestreift. Jedes Zebra hat andere Streifen. 🦓"] },
+    { kategorie: "tier_panda", worte: ["panda"],
+      antworten: ["Der Panda lebt in China, frisst Bambus, hat 4 Beine, ist schwarz-weiß und isst den ganzen Tag Bambus. 🐼"] },
+    { kategorie: "tier_wal", worte: ["wal", "whale", "wale"],
+      antworten: ["Der Wal lebt im Meer, frisst Plankton und Fische, hat 0 Beine und ist riesig — das größte Tier der Welt — und kann unter Wasser singen. 🐳"] },
+    { kategorie: "tier_hai", worte: ["hai", "shark", "haie"],
+      antworten: ["Der Hai lebt im Meer, frisst Fische, hat 0 Beine und hat viele Zähne, die immer nachwachsen. 🦈"] },
+    { kategorie: "tier_delfin", worte: ["delfin", "dolphin", "delfine"],
+      antworten: ["Der Delfin lebt im Meer, frisst Fische, hat 0 Beine und ist super schlau und spielt gern. 🐬"] },
+    { kategorie: "tier_schildkroete", worte: ["schildkröte", "schildkrote", "turtle", "schildkröten"],
+      antworten: ["Die Schildkröte lebt auf der Wiese und im Meer, frisst Salat und Pflanzen, hat 4 Beine und kann über 100 Jahre alt werden. 🐢"] },
+    { kategorie: "tier_schlange", worte: ["schlange", "snake", "schlangen"],
+      antworten: ["Die Schlange lebt im Wald und im Dschungel, frisst Mäuse, hat 0 Beine, macht 'zisch' und häutet sich. 🐍"] },
+    { kategorie: "tier_krokodil", worte: ["krokodil", "crocodile", "krokodile"],
+      antworten: ["Das Krokodil lebt im Wasser, frisst Fische, hat 4 Beine und hat super starke Zähne. 🐊"] },
+    { kategorie: "tier_einhorn", worte: ["einhorn", "unicorn"],
+      antworten: ["Das Einhorn lebt im Zauberland, ist weiß mit Regenbogen-Mähne, so groß wie ein Pferd und gibt es nur in Geschichten, aber es ist wunderschön. 🦄"] },
+    { kategorie: "tier_drache", worte: ["drache", "dragon", "drachen"],
+      antworten: ["Der Drache ist ein Fabeltier, spuckt Feuer, fliegt und gibt es nur in Geschichten. 🐉"] },
+
+    // --- WISSEN ---
+    { kategorie: "wissen_sonne", worte: ["sonne", "was ist die sonne", "sun"],
+      antworten: ["Die Sonne ist ein riesiger heißer Stern, der uns Licht und Wärme gibt. Ohne die Sonne wäre es dunkel und kalt! ☀️"] },
+    { kategorie: "wissen_mond", worte: ["mond", "was ist der mond", "moon"],
+      antworten: ["Der Mond ist der Begleiter von der Erde. Er leuchtet nachts, weil die Sonne ihn anstrahlt. 🌙"] },
+    { kategorie: "wissen_erde", worte: ["erde", "was ist die erde", "earth", "planet"],
+      antworten: ["Die Erde ist unser Planet, auf dem wir leben. Sie ist der einzige Planet, auf dem es Menschen, Tiere und Pflanzen gibt! 🌍"] },
+    { kategorie: "wissen_regen", worte: ["regen", "warum regnet es", "rain"],
+      antworten: ["Regen entsteht, wenn Wolken zu schwer werden. Das Wasser fällt dann als Tropfen runter. 🌧️ So bekommen Pflanzen Wasser!"] },
+    { kategorie: "wissen_schnee", worte: ["schnee", "warum schneit es", "snow"],
+      antworten: ["Schnee entsteht, wenn es ganz kalt ist und das Wasser in der Wolke zu Eiskristallen wird. ❄️ Die fallen dann als Schneeflocken runter!"] },
+    { kategorie: "wissen_blitz", worte: ["blitz", "gewitter", "donner"],
+      antworten: ["Ein Blitz ist ein riesiger Funke in der Luft, wenn Gewitterwolken sich entladen. Der Donner ist das laute Geräusch danach! ⛈️"] },
+    { kategorie: "wissen_baum", worte: ["baum", "bäume", "tree"],
+      antworten: ["Bäume sind super wichtig! Sie machen Sauerstoff, damit wir atmen können, und geben Tieren ein Zuhause. 🌳"] },
+    { kategorie: "wissen_wasser", worte: ["wasser", "warum ist wasser nass"],
+      antworten: ["Wasser ist nass, weil es flüssig ist und alles berührt, was es anfasst. Ohne Wasser könnten wir nicht leben! 💧"] },
+    { kategorie: "wissen_feuer", worte: ["feuer", "fire"],
+      antworten: ["Feuer braucht drei Sachen: Hitze, Sauerstoff und etwas zum Brennen, z.B. Holz. 🔥 Pass immer auf bei Feuer!"] },
+    { kategorie: "wissen_geld", worte: ["geld", "was ist geld", "money"],
+      antworten: ["Geld ist ein Tauschmittel. Früher hat man Sachen getauscht, heute bezahlt man mit Geld. 💰"] }
+  ];
+
+  // --------------------------------------------------------------------------
+  //  MATHE — Plus / Minus / Mal / Geteilt / Brüche / Vergleichen
+  //  Das ist das, was die KI aus den Blättern / Bildern gelernt hat.
+  // --------------------------------------------------------------------------
+  function solveMath(text) {
+    var s = String(text || "").trim();
+
+    // 1) BRUCH-VERGLEICH: "2/3 oder 3/5", "welcher ist größer: 1/2 oder 1/4?"
+    var fracs = s.match(/\d+\s*\/\s*\d+/g);
+    if (fracs && fracs.length >= 2 && /(gr|klein|vergleich|oder|>|<|größer|groesser)/i.test(s)) {
+      var a = parseFrac(fracs[0]), b = parseFrac(fracs[1]);
+      if (a && b) return compareFracs(a, b);
+    }
+    // 2) BRUCH-RECHNUNG: "1/2 + 1/4"
+    var m = s.match(/(-?\d+\s*\/\s*\d+)\s*([\+\-\u00d7x\*\/\u00f7\:])\s*(-?\d+\s*\/\s*\d+)/);
+    if (m) {
+      var fa = parseFrac(m[1]), fb = parseFrac(m[3]);
+      var op = m[2]; if (op === "x" || op === "×") op = "*"; if (op === "÷" || op === ":") op = "/";
+      var r = fracAdd(fa, fb, op);
+      if (r) return fa.str + " " + m[2] + " " + fb.str + " = " + r.str + (r.d !== 1 ? " (" + (Math.round(r.val * 1000) / 1000) + ")" : "");
+    }
+    // 3) BRUCH KÜRZEN: "kürze 6/8" / "kürzen 12/18"
+    var mk = s.match(/(k[uü]rz|k[uü]rzen|kürze|kuerze)\s*(\d+\s*\/\s*\d+)/i);
+    if (mk) {
+      var fk = parseFrac(mk[2]);
+      if (fk) return mk[2] + " gekürzt = " + fk.str;
+    }
+    // 4) NENNER ERWEITERN: "erweitere 1/2 auf 6"
+    var me = s.match(/(erweiter\w*)\s*(\d+\s*\/\s*\d+)\s*(auf|auf nenner|auf den nenner)?\s*(\d+)/i);
+    if (me) {
+      var fe = parseFrac(me[2]); var target = parseInt(me[4], 10);
+      if (fe && target % fe.d === 0) {
+        var f = target / fe.d;
+        return fe.str + " erweitert auf Nenner " + target + " = " + (fe.n * f) + "/" + target + " — Nenner mal " + f + ", Zähler auch mal " + f;
+      }
+    }
+    // 5) NORMALE RECHNUNG: "12 + 8", "25*4", "(100+50)/2"
+    var clean = s.replace("?", "").replace(/wie viel ist|was ist|rechne|berechne/gi, "").trim();
+    if (/^\(?\s*\d+[.,]?\d*\s*[\+\-\u00d7x\*\/\u00f7\:]\s*\d+[.,]?\d*\s*\)?(\s*[\+\-\u00d7x\*\/\u00f7\:]\s*\(?\s*\d+[.,]?\d*\s*\)?)*$/.test(clean)) {
+      var ans = safeCalc(clean);
+      if (ans !== null) return clean + " = " + ans;
+    }
+    return null;
+  }
+
+  // --------------------------------------------------------------------------
+  //  DIE KI ANTWORTET — das ist die Haupt-Funktion!
+  //  VELKARON.chat("deine Nachricht") -> Antwort als Text
+  // --------------------------------------------------------------------------
+  function chat(input) {
+    var text = String(input || "").trim();
+    if (!text) return "Schreib mir einfach was! 😊 Z.B. Hallo oder 2 + 3";
+    var n = norm(text);
+
+    // 1) UHRZEIT / DATUM — immer richtig, immer aktuell!
+    if (n.indexOf("uhrzeit") >= 0 || n.indexOf("wie spat") >= 0 || n.indexOf("wie viel uhr") >= 0 || n.indexOf("what time") >= 0) return getTime();
+    if (n.indexOf("datum") >= 0 || n.indexOf("welcher tag") >= 0 || n.indexOf("welches datum") >= 0 || n.indexOf("what day") >= 0) return getDate();
+
+    // 2) MATHE zuerst! Weil "2 + 3" sonst als Wort missverstanden wird.
+    var math = solveMath(text);
+    if (math) return math;
+
+    // 3) WÖRTER: guck ob ein Wort in der Nachricht drin ist
+    // Längste Wörter zuerst, damit "wie geht es dir" gewinnt und nicht nur "wie"
+    var best = null, bestLen = 0;
+    for (var i = 0; i < WOERTER.length; i++) {
+      var eintrag = WOERTER[i];
+      for (var j = 0; j < eintrag.worte.length; j++) {
+        var w = norm(eintrag.worte[j]);
+        if (w && n.indexOf(w) >= 0 && w.length > bestLen) { best = eintrag; bestLen = w.length; }
+      }
+    }
+    if (best) {
+      var ant = pick(best.antworten);
+      if (ant === "__TIME__") return getTime();
+      if (ant === "__DATE__") return getDate();
+      return ant;
+    }
+
+    // 4) Wenn nix passt: ehrlich sagen + helfen
+    return "Das habe ich noch nicht gelernt. 😅 Schreib mir z.B. Hallo, Erzähl mir einen Witz, Wie spät ist es? oder eine Matheaufgabe wie 2 + 3 oder 1/2 + 1/4 — das kann ich schon!";
+  }
+
+  // --------------------------------------------------------------------------
+  //  EXPORT — damit man es in jeder Datei benutzen kann
+  // --------------------------------------------------------------------------
+  var VELKARON = {
+    version: "1.0",
+    name: "VELKARON — QOZYNN-1",
+    woerter: WOERTER,
+    chat: chat,
+    rechnen: solveMath,
+    uhrzeit: getTime,
+    datum: getDate
+  };
+
+  global.VELKARON = VELKARON;
+  if (typeof module !== "undefined" && module.exports) module.exports = VELKARON;
+
+})(typeof window !== "undefined" ? window : this);
